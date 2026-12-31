@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=إعدادات خالد للنطق
+Name[en]=Khaled TTS Settings
+Comment=اللغة، صوت كل لغة، السرعة، ومستوى الصوت لمحرك خالد للنطق
+Exec=@GUI@
+Icon=audio-x-generic
+Terminal=false
+Categories=Utility;Accessibility;Settings;
+Keywords=tts;speech;settings;إعدادات;نطق;خالد;
+StartupNotify=true
