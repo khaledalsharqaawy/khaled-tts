@@ -330,6 +330,132 @@ def strip_symbols(text: str) -> str:
     t = _EMOJI_RE.sub(" ", text or "")
     t = _MARKUP_RE.sub(" ", t)
     return re.sub(r"\s+", " ", t).strip()
+
+
+# ---------------------------------------------------------------------------
+# نطق الحرف لوحده
+# ---------------------------------------------------------------------------
+# الموديل (حاكي) مش بيعرف ينطق حرف عربي مفرد: بيطلع همسة أو صمت خالص.
+# قارئ الشاشة بيبعت حرف واحد مع كل ضغطة سهم، فالمستخدم بيضغط ومابيسمعش حاجة.
+# الحل: بننطق *اسم* الحرف (زي ما أي قارئ شاشة بيعمل)، والاسم ده الموديل بينطقه
+# واضح. وده بيحصل في المحرك نفسه، فالطرفية وسبيتش-دسباتشر كله بيستفيد.
+AR_LETTER_NAMES = {
+    "ا": "ألف", "أ": "ألف بهمزة", "إ": "ألف بهمزة تحت", "آ": "ألف ممدودة",
+    "ب": "باء", "ت": "تاء", "ث": "ثاء", "ج": "جيم", "ح": "حاء", "خ": "خاء",
+    "د": "دال", "ذ": "ذال", "ر": "راء", "ز": "زاي", "س": "سين", "ش": "شين",
+    "ص": "صاد", "ض": "ضاد", "ط": "طاء", "ظ": "ظاء", "ع": "عين", "غ": "غين",
+    "ف": "فاء", "ق": "قاف", "ك": "كاف", "ل": "لام", "م": "ميم", "ن": "نون",
+    "ه": "هاء", "و": "واو", "ي": "ياء", "ى": "ألف مقصورة", "ة": "تاء مربوطة",
+    "ء": "همزة", "ؤ": "واو بهمزة", "ئ": "ياء بهمزة", "لا": "لام ألف",
+    # التشكيل لوحده
+    "\u064e": "فتحة", "\u064f": "ضمة", "\u0650": "كسرة", "\u0651": "شدة",
+    "\u0652": "سكون", "\u064b": "تنوين فتح", "\u064c": "تنوين ضم",
+    "\u064d": "تنوين كسر", "\u0640": "تطويل",
+}
+
+# نفس أسماء الحروف بالعربي — بتستخدم بس لو مفيش أي محرك إنجليزي مسطّب،
+# عشان الحرف الإنجليزي مايطلعش صمت (الموديل العربي بينطق الاسم ده واضح).
+EN_LETTER_NAMES_AR = {
+    "a": "إيه", "b": "بي", "c": "سي", "d": "دي", "e": "إي", "f": "إف",
+    "g": "جي", "h": "إتش", "i": "آي", "j": "جيه", "k": "كيه", "l": "إل",
+    "m": "إم", "n": "إن", "o": "أو", "p": "بي", "q": "كيو", "r": "آر",
+    "s": "إس", "t": "تي", "u": "يو", "v": "في", "w": "دبليو", "x": "إكس",
+    "y": "واي", "z": "زد",
+}
+
+EN_LETTER_NAMES = {
+    "a": "ay", "b": "bee", "c": "see", "d": "dee", "e": "ee", "f": "eff",
+    "g": "jee", "h": "aitch", "i": "eye", "j": "jay", "k": "kay", "l": "ell",
+    "m": "em", "n": "en", "o": "oh", "p": "pee", "q": "cue", "r": "ar",
+    "s": "ess", "t": "tee", "u": "you", "v": "vee", "w": "double you",
+    "x": "ex", "y": "why", "z": "zee",
+}
+
+# علامات التشكيل اللي بتتشال عشان نوصل للحرف نفسه
+_TASHKEEL_RE = re.compile("[\u064b-\u0652\u0653-\u0655\u0670]")
+
+
+def _letter_name(tok: str) -> str:
+    """اسم الحرف لو التوكن حرف واحد (أو «لا»)، وإلا فاضي."""
+    t = tok.strip()
+    if not t:
+        return ""
+    bare = _TASHKEEL_RE.sub("", t)
+    # حرف لاتيني واحد: لو فيه محرك إنجليزي بننطق الاسم الإنجليزي،
+    # ولو مفيش بننطقه بالعربي (أحسن من الصمت).
+    if len(bare) == 1 and bare.isascii() and bare.isalpha():
+        if english_backend() is None:
+            return EN_LETTER_NAMES_AR[bare.lower()]
+        return EN_LETTER_NAMES[bare.lower()]
+    if t in AR_LETTER_NAMES:
+        return AR_LETTER_NAMES[t]
+    if t in EN_LETTER_NAMES:
+        return EN_LETTER_NAMES[t]
+    if bare in AR_LETTER_NAMES:
+        return AR_LETTER_NAMES[bare]
+    return ""
+
+
+# ---------------------------------------------------------------------------
+# العملات والعلامات
+# ---------------------------------------------------------------------------
+# الموديل بيمسح رموز العملة من الكلام (كان بيقرا «السعر $5» = «السعر خمسة»
+# وبيسقط «دولار»). والقوسين وعلامات التنصيص بيتخطّاهم زي أي قارئ شاشة، وده صح.
+# فبنحوّل رموز العملة لكلمات، والاختصارات المصري/الخليجي زي «ج.م» لكلمة كاملة.
+_CURRENCY = {
+    "$": "دولار", "€": "يورو", "£": "جنيه إسترليني",
+    "﷼": "ريال", "₹": "روبية", "₺": "ليرة", "₪": "شيكل", "¥": "ين",
+}
+_ABBREV = {
+    "ج.م.": " جنيه ", "ج.م": " جنيه ",
+    "ر.س.": " ريال ", "ر.س": " ريال ",
+    "د.إ.": " درهم ", "د.إ": " درهم ",
+    "د.ك.": " دينار ", "د.ك": " دينار ",
+}
+
+
+def normalize_symbols_ar(text: str) -> str:
+    """رموز العملة والعلامات -> كلام ينطق (للنص العربي)."""
+    t = text or ""
+    # الاختصارات الأول (فيها نقط، فلازم تسبق أي تعامل مع النقط)
+    for k, v in _ABBREV.items():
+        t = t.replace(k, v)
+    # "$5" / "5$" -> "5 دولار"
+    t = t.replace("US$", " دولار ")
+    for sym, word in _CURRENCY.items():
+        esc = re.escape(sym)
+        # "$5" -> "5 دولار"   (الرمز اللي قبل الرقم بيتشال والكلمة بتتحط بعده)
+        t = re.sub(esc + r"\s*(\d[\d.,]*)", r"\1 " + word, t)
+        # "5$" -> "5 دولار"
+        t = re.sub(r"(\d[\d.,]*)\s*" + esc, r"\1 " + word, t)
+        # رمز لوحده
+        t = t.replace(sym, " " + word + " ")
+    # شرطة بين رقمين: 3-4 -> 3 إلى 4  (سالب خمسة تفضل زي ما هي)
+    t = re.sub(r"(\d)\s*[-–—]\s*(\d)", r"\1 إلى \2", t)
+    # نسبة مئوية لوحدهة (اللي بعد رقم بتتعامل في numbers_ar)
+    t = re.sub(r"(?<!\d)\s*[%٪]", " بالمئة ", t)
+    # علامات بتتنطق
+    t = t.replace("&", " و ").replace("@", " آت ").replace("+", " زائد ")
+    # مسافات نضيفة
+    return re.sub(r"[ \t]{2,}", " ", t).strip()
+
+
+def spell_letters(text: str, max_tokens: int = 3) -> str:
+    """لو النص كله حروف مفردة (زي ما قارئ الشاشة بيبعت)، بيرجّع أسماءها.
+
+    «ا» -> «ألف»   |   «ا ب» -> «ألف باء»   |   «b» -> «bee»
+    أي نص فيه كلمة عادية بيرجع فاضي (مابنلمسش الكلام العادي).
+    """
+    toks = [t for t in re.split(r"\s+", (text or "").strip()) if t]
+    if not toks or len(toks) > max_tokens:
+        return ""
+    names = []
+    for t in toks:
+        n = _letter_name(t)
+        if not n:
+            return ""
+        names.append(n)
+    return " ".join(names)
 _ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F]")
 
 
@@ -404,19 +530,30 @@ def _phonemize(diacritized: str):
     return [sym.get(s, sym["<unk>"]) for s in syms], stress
 
 
-def _chunks(text: str, limit: int = 320):
-    """يقسّم النص الطويل عند علامات الترقيم عشان ميتعديش حدود الموديل."""
+# حد القطعة الواحدة. الموديل بيستهلك ذاكرة بتزيد مع مربع طول القطعة
+# (قياس: ٦٠ حرف = ١٥٣ ميجا، ١٥٠ حرف = ٢٩٩، ٢٦٠ حرف = ٦١٩). النص الطويل
+# كان بيوصل ٧٠٠+ ميجا والجهاز بيقتل العملية (OOM) — وده اللي كان بيوقّع
+# الموديول لما يقرا بوست طويل، وأوركا تحوّل لإسبيك.
+MAX_CHUNK_CHARS = 120
+MAX_CHUNK_TOKENS = 200
+
+
+def _chunks(text: str, limit: int = MAX_CHUNK_CHARS):
+    """يقسّم النص الطويل لكُتَيبات صغيرة عند حدود الكلمات."""
     if len(text) <= limit:
         return [text]
     out, buf = [], ""
-    for piece in re.split(r"(?<=[،,.؟?!;:…])\s+", text):
-        if len(buf) + len(piece) + 1 > limit and buf:
-            out.append(buf.strip())
-            buf = piece
+    for w in text.split():
+        while len(w) > limit:                 # كلمة أطول من الحد نفسه
+            if buf:
+                out.append(buf); buf = ""
+            out.append(w[:limit]); w = w[limit:]
+        if len(buf) + len(w) + 1 > limit and buf:
+            out.append(buf); buf = w
         else:
-            buf = f"{buf} {piece}".strip()
-    if buf.strip():
-        out.append(buf.strip())
+            buf = (buf + " " + w).strip()
+    if buf:
+        out.append(buf)
     return out or [text]
 
 
@@ -427,6 +564,7 @@ def synth_arabic(text: str, voice_id: str = "ar1", speed: float = 1.0,
     if lang != "ar":
         v = ARABIC_VOICES[0]
     # الأرقام بتتحول لكلمات قبل الفونيمات، وإلا بتتشال من الكلام خالص
+    text = normalize_symbols_ar(text)
     text = numbers_ar.to_words(text)
     cfg = Sessions.cfg()
     sess = Sessions.tts()
@@ -434,12 +572,16 @@ def synth_arabic(text: str, voice_id: str = "ar1", speed: float = 1.0,
     for chunk in _chunks(text):
         if not chunk.strip():
             continue
+        # سطر رموز بس («---» مثلًا) مالوش فونيمات: بيتخطّى بدل ما ياخد وقت ومذاكرة
+        if not re.search(r"[0-9A-Za-z\u0600-\u06FF]", chunk):
+            continue
         dia = diacritize(chunk, strategy) if needs_diacritics(chunk) else chunk
         ids, stress = _phonemize(dia)
         if not ids:
             continue
-        if len(ids) > cfg.get("max_tokens", 512) - 4:
-            ids, stress = ids[: cfg["max_tokens"] - 4], stress[: cfg["max_tokens"] - 4]
+        _cap = min(cfg.get("max_tokens", 512) - 4, MAX_CHUNK_TOKENS)
+        if len(ids) > _cap:
+            ids, stress = ids[:_cap], stress[:_cap]
         feed = {
             "tokens": np.array([ids], dtype=np.int64),
             "stress": np.array([stress], dtype=np.int64),
@@ -590,8 +732,20 @@ def synthesize(text: str, voice_id: str | None = None, speed: float = 1.0,
     clean = strip_symbols(text)
     if not has_latin(clean):
         language = "ar"
-        if clean and clean != text:
-            text = clean          # الموديل مايشوفش ### والإيموجي
+    # تنظيف الماركداون والإيموجي بيحصل دايمًا — حتى لو في النص كلمة إنجليزية —
+    # لأن «###» و«**» و«---» بتوصل للموديل كأصوات غريبة أو بتاكل ذاكرة.
+    if clean and clean != text:
+        text = clean
+
+    # حرف لوحده (أو حروف مفردة): الموديل مابينطقهاش، فبننطق اسم الحرف.
+    _spelled = spell_letters(text)
+    if _spelled:
+        text = _spelled
+
+    # لو مفيش أي محرك إنجليزي مسطّب، الإنجليزي كان بيطلع صمت. الأفضل يتقرا
+    # بالصوت العربي (مسموع وغالبًا مفهوم) بدل ما المستخدم يضغط وميسمعش حاجة.
+    if language == "en" and english_backend() is None:
+        language = "ar"
 
     if diacritizer:
         set_strategy(diacritizer)
@@ -690,6 +844,18 @@ def synthesize(text: str, voice_id: str | None = None, speed: float = 1.0,
             parts.append(_match_level(piece))
             parts.append(np.zeros(int(SR * 0.10), dtype=np.float32))
         audio = np.concatenate(parts[:-1]) if parts else np.zeros(0, dtype=np.float32)
+
+    # شبكة أمان: نص قصير طلع صمت خالص -> بنعيده بأسماء حروفه بدل السكوت
+    if len(audio) and float(np.max(np.abs(audio))) < 0.02 and len(text.split()) <= 3:
+        _alt = " ".join(n for n in (_letter_name(t) for t in text.split()) if n)
+        if _alt and _alt != text:
+            try:
+                if has_latin(_alt) and not has_arabic(_alt):
+                    audio = synth_english(_alt, en_id, speed)
+                else:
+                    audio = synth_arabic(_alt, ar_id, speed, pitch)
+            except Exception:  # noqa: BLE001
+                pass
 
     if volume and volume != 1.0:
         audio = audio * float(volume)
