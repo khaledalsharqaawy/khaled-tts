@@ -12,11 +12,11 @@ set -euo pipefail
 
 OWNER="khaledalsharqaawy"
 REPO="khaled-tts"
-VERSION="2.9.4"
+VERSION="2.10.0"
 TAG="v${VERSION}"
 ASSET="khaled-tts-${VERSION}-full.tar.gz"
 URL="https://github.com/${OWNER}/${REPO}/releases/download/${TAG}/${ASSET}"
-SHA256="99b009c7f5844a499bdecb5418e33796702cc382ecd3d7f4ab4d38c90c006604"
+SHA256="d917ab1b997bd800ca3d24d7a8fb3d46e639b428fd276a85a0929d878fdb4d58"
 
 say()  { printf '\033[1m==> %s\033[0m\n' "$*"; }
 warn() { printf '\033[33mتنبيه: %s\033[0m\n' "$*"; }

@@ -309,6 +309,39 @@ def diacritize(text: str, strategy: str | None = None) -> str:
 # ---------------------------------------------------------------------------
 # التقسيم عربي/إنجليزي
 # ---------------------------------------------------------------------------
+_LATIN_RE = re.compile(r"[A-Za-z]")
+# إيموجي ورموز تنسيق (ماركداون وعلامات) — بتتشال قبل كشف اللغة عشان ماتلخبطهاش
+_EMOJI_RE = re.compile(
+    "["
+    "\U0001F000-\U0001FAFF"   # إيموجي
+    "\U00002600-\U000027BF"   # رموز وإشارات
+    "\U0001F1E6-\U0001F1FF"   # أعلام
+    "\U00002B00-\U00002BFF"
+    "\U00002190-\U000021FF"
+    "\U0000FE00-\U0000FE0F"   # variation selectors
+    "\U0000200D\U000020E3"    # ZWJ / combining
+    "]+"
+)
+_MARKUP_RE = re.compile(r"[#*_`>|~\[\]{}<>^=]+")
+
+
+def strip_symbols(text: str) -> str:
+    """يشيل الإيموجي ورموز الماركداون، وبيسيب الحروف والأرقام والترقيم العادي."""
+    t = _EMOJI_RE.sub(" ", text or "")
+    t = _MARKUP_RE.sub(" ", t)
+    return re.sub(r"\s+", " ", t).strip()
+_ARABIC_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F]")
+
+
+def has_latin(text: str) -> bool:
+    """فيه ولا حرف لاتيني واحد؟"""
+    return bool(_LATIN_RE.search(text or ""))
+
+
+def has_arabic(text: str) -> bool:
+    return bool(_ARABIC_RE.search(text or ""))
+
+
 def _char_lang(ch: str):
     if "\u0600" <= ch <= "\u06FF" or "\u0750" <= ch <= "\u077F":
         return "ar"
@@ -340,6 +373,9 @@ def split_bilingual(text: str):
         chunk = "".join(buf)
         if chunk.strip():
             segments.append((cur_lang or "ar", chunk))
+    # أي جزء مفيهوش ولا حرف لاتيني بيتكلم عربي، مهما كان اللي قبله.
+    # (أرقام وعلامات وترقيم مش إنجليزي.)
+    segments = [(lang if has_latin(chunk) else "ar", chunk) for lang, chunk in segments]
     return segments or [("ar", text)]
 
 
@@ -492,6 +528,10 @@ def synth_english(text: str, voice_id: str = "en1", speed: float = 1.0) -> np.nd
     lang, v = VOICES_BY_ID.get(voice_id, ("en", ENGLISH_VOICES[0]))
     if lang != "en":
         v = ENGLISH_VOICES[0]
+    if has_arabic(text):
+        # نص عربي بحت وصل هنا بالغلط: نرفضه، واللي ندّه بيرجع للموديل العربي.
+        raise RuntimeError("نص عربي بحت — مش بيتقرا بمحرك إنجليزي")
+
     backends = english_backends()
     if not backends:
         raise RuntimeError(
@@ -542,6 +582,16 @@ def synthesize(text: str, voice_id: str | None = None, speed: float = 1.0,
     text = (text or "").strip()
     if not text:
         return np.zeros(0, dtype=np.float32)
+
+    # حارس اللغة: بنشيل الإيموجي ورموز الماركداون الأول، وبعدين أي نص مفيهوش
+    # ولا حرف لاتيني بيتكلم عربي، مهما كانت اللغة المطلوبة.
+    # (رقم، فاصلة، علامة، «###»، إيموجي، سطر ترقيم — كله عربي.)
+    # والنص اللي فيه لاتيني فعلاً بيمشي زي ما هو.
+    clean = strip_symbols(text)
+    if not has_latin(clean):
+        language = "ar"
+        if clean and clean != text:
+            text = clean          # الموديل مايشوفش ### والإيموجي
 
     if diacritizer:
         set_strategy(diacritizer)

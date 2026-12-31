@@ -14,6 +14,8 @@ CONF_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/speech-dispatcher"
 PYTHON="$(command -v python3 || true)"
 VENV="$DATA/venv"
 WHEELS="$HERE/wheels"
+# لو TMPDIR مضبوط على مجلد مش موجود، بنعمله بدل ما الاختبار يفشل
+mkdir -p "${TMPDIR:-/tmp}" 2>/dev/null || export TMPDIR=/tmp
 
 say() { printf '\033[1m%s\033[0m\n' "$*"; }
 warn() { printf '\033[33m%s\033[0m\n' "$*"; }
@@ -458,7 +460,7 @@ PYCHK
 
 cat <<MSG
 
-تم التسطيب. الخطوات اللي بعده:
+تم التسطيب — $(head -1 "$HERE/VERSION" 2>/dev/null || echo "khaled-tts 2.10.0"). الخطوات اللي بعده:
 
   • تجربة من الطرفية:      spd-say -o khaled "أهلاً بيك"
   • تجربة من غير speechd:  khaled --text "أهلاً بيك" --out /tmp/a.wav
