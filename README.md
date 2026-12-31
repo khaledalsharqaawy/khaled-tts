@@ -306,6 +306,17 @@ pkill -u $USER speech-dispatcher; speech-dispatcher
 pkill -u $USER speech-dispatcher; speech-dispatcher
 ```
 
+### الحروف لسه بتسكت بعد التحديث
+
+الخادم القديم قد يكون لسه شغّالًا في الذاكرة، فيخدم الطلبات بالكود القديم. الخادم
+يشتغل على مقبس واحد في `$XDG_RUNTIME_DIR/khaled` أو `/tmp/khaled`. أوقفه وأعد
+التشغيل بأمر:
+
+```bash
+pkill -f "$HOME/.local/share/khaled/engine/daemon.py"
+khaled --text "اختبار" --out /tmp/a.wav   # يشغّل الخادم الجديد تلقائيًا
+```
+
 ### لا صوت أصلًا
 
 - راجع السجل: `~/.local/share/khaled/error.log`.
