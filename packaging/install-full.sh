@@ -239,12 +239,22 @@ fi
 # الفحص على سطر AddModule بتاعنا بالتحديد — مش على كلمة khaled، لأنها موجودة
 # أصلاً في مسارات بيت المستخدم (مثلاً /home/khaled).
 if grep -Eq '^[[:space:]]*AddModule[[:space:]]+"khaled"' "$SPEECHD_CONF"; then
-    if ! grep -Fqx "$ADD_LINE" "$SPEECHD_CONF"; then
-        tmp="$(mktemp)"
-        ADD_LINE="$ADD_LINE" awk '
-            /^[[:space:]]*AddModule[[:space:]]+"khaled"/ { print ENVIRON["ADD_LINE"]; next }
-            { print }
-        ' "$SPEECHD_CONF" > "$tmp" && mv "$tmp" "$SPEECHD_CONF"
+    # كل تسطيب قديم كان بيسيب سطره، وسطرين AddModule معناهم instance للوحدة
+    # في سبيتش-دسباتشر: الصوت بيتكرر مرتين أو الوحدة تتحمّل غلط. فبنسيب سطر واحد.
+    n_before="$(grep -cE '^[[:space:]]*AddModule[[:space:]]+"khaled"' "$SPEECHD_CONF" || true)"
+    cp "$SPEECHD_CONF" "$SPEECHD_CONF.bak-khaled-$(date +%Y%m%d-%H%M%S)" 2>/dev/null || true
+    tmp="$(mktemp)"
+    ADD_LINE="$ADD_LINE" awk '
+        /^[[:space:]]*AddModule[[:space:]]+"khaled"/ {
+            if (!done) { print ENVIRON["ADD_LINE"]; done = 1 }
+            next
+        }
+        /^[[:space:]]*DefaultModule[[:space:]]/ { if (dseen++) next }
+        { print }
+    ' "$SPEECHD_CONF" > "$tmp" && mv "$tmp" "$SPEECHD_CONF"
+    if [ "$n_before" -gt 1 ]; then
+        say "   كان فيه $n_before سطر AddModule لخالد — سيبنا واحد (ده اللي كان بيخلي الصوت يتكرر)"
+    else
         say "   حدّثنا سطر الوحدة في ملف speechd.conf الموجود"
     fi
 else
@@ -458,6 +468,29 @@ else:
     print("   الجهارة: RMS %.2f dB | القمة %.3f | مقصوص %d" % (sd[1], sd[2], sd[3]))
 PYCHK
 
+# سبيتش-دسباتشر بيقرا الإعدادات مرة واحدة وقت ما يشتغل. لو كان شغال من قبل
+# التسطيب (وده اللي بيحصل دايمًا لأن أوركا بتفتحه)، مابيعرفش حاجة عن خالد
+# وأوركا بترجع تقرا بإسبيك. فبنعيد تشغيله هنا ونتأكد إن الوحدة ظهرت.
+say "٩) بنعيد تشغيل سبيتش-دسباتشر ونتأكد إن الوحدة ظهرت"
+pkill -u "$(id -u)" speech-dispatcher 2>/dev/null || true
+sleep 0.6
+(command -v speech-dispatcher >/dev/null 2>&1 && speech-dispatcher >/dev/null 2>&1) || true
+sleep 0.8
+if command -v spd-say >/dev/null 2>&1; then
+    MODS="$(timeout 10 spd-say --list-output-modules 2>/dev/null | tr '\n' ' ' || true)"
+    if [ -n "$MODS" ]; then
+        say "   الموديولات المتاحة: $MODS"
+        case "$MODS" in
+            *khaled*) say "   ✔ khaled ظاهر" ;;
+            *) warn "   ✘ khaled مش ظاهر. قفل أوركا وافتحها، ولو لسه: pkill -u \$USER speech-dispatcher && speech-dispatcher" ;;
+        esac
+    else
+        warn "   ماقدرتش أقرا قائمة الموديولات (سبيتش-دسباتشر ممكن يكون لسه بيقوم)."
+    fi
+else
+    warn "   spd-say مش موجود — التسطيب كمّل، والمحرك شغال من الطرفية بـkhaled."
+fi
+
 cat <<MSG
 
 تم التسطيب — $(head -1 "$HERE/VERSION" 2>/dev/null || echo "khaled-tts 2.10.0"). الخطوات اللي بعده:
@@ -468,6 +501,9 @@ cat <<MSG
   • سماع كل الأصوات:        khaled-demo-voices
   • لو حصلت مشكلة:        khaled-fix   (بيصلّح كل الإعدادات ويعيد تشغيل الخادم)
   • في أوركا:  الإعدادات ← الكلام ← محرك النطق ← اختار «khaled»
+
+  ⚠️ مهم: اقفل أوركا وافتحها من جديد (أو اخرج وادخل من الجلسة) عشان تاخد
+     الموديول الجديد. لو قريت بإسبيك بعد التسطيب، ده سببه.
 
 بايثون المستخدم: $PYBIN
 ${EN_NOTE:+

@@ -38,8 +38,23 @@ class Server:
     def __init__(self, idle_timeout: float = 1800.0):
         self.path = sock_path()
         self.idle_timeout = idle_timeout
-        self.lock = threading.Lock()
+        self.lock = threading.Lock()          # بيحمي الموديل (تحويل واحد في المرة)
         self.last = time.time()
+        self._lockfh = None
+
+    def claim(self) -> bool:
+        """خادم واحد بس: قفل على ملف. لو حد تاني ماسكه، نخرج."""
+        import fcntl
+        lockpath = os.path.join(os.path.dirname(self.path), "lock")
+        fh = open(lockpath, "a+")
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            fh.close()
+            return False
+        fh.seek(0); fh.truncate(); fh.write(str(os.getpid())); fh.flush()
+        self._lockfh = fh
+        return True
 
     def handle(self, req: dict) -> dict:
         cmd = req.get("cmd", "say")
@@ -83,7 +98,7 @@ class Server:
         srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         srv.bind(self.path)
         os.chmod(self.path, 0o600)
-        srv.listen(8)
+        srv.listen(16)
         srv.settimeout(5.0)
         while True:
             try:
@@ -93,27 +108,33 @@ class Server:
                     break
                 continue
             self.last = time.time()
-            with conn:
-                try:
-                    data = b""
-                    while not data.endswith(b"\n"):
-                        chunk = conn.recv(65536)
-                        if not chunk:
-                            break
-                        data += chunk
-                    req = json.loads(data.decode("utf-8") or "{}")
-                    resp = self.handle(req)
-                except Exception as exc:  # noqa: BLE001
-                    resp = {"ok": False, "error": f"{type(exc).__name__}: {exc}",
-                            "trace": traceback.format_exc()[-800:]}
-                try:
-                    conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
-                except OSError:
-                    pass
+            # كل اتصال في خيط لوحده: «ping» لازم يترد عليه فورًا حتى لو فيه
+            # تحويل طويل شغال. من غير كده العميل بيفتكر الخادم واقع ويقوم
+            # بيفتح خادم تاني، والخوادم تتكدّس والذاكرة تخلص.
+            threading.Thread(target=self._serve_conn, args=(conn,), daemon=True).start()
         try:
             os.unlink(self.path)
         except OSError:
             pass
+
+    def _serve_conn(self, conn) -> None:
+        with conn:
+            try:
+                data = b""
+                while not data.endswith(b"\n"):
+                    chunk = conn.recv(65536)
+                    if not chunk:
+                        break
+                    data += chunk
+                req = json.loads(data.decode("utf-8") or "{}")
+                resp = self.handle(req)
+            except Exception as exc:  # noqa: BLE001
+                resp = {"ok": False, "error": f"{type(exc).__name__}: {exc}",
+                        "trace": traceback.format_exc()[-800:]}
+            try:
+                conn.sendall((json.dumps(resp, ensure_ascii=False) + "\n").encode("utf-8"))
+            except OSError:
+                pass
 
 
 def main():
@@ -121,10 +142,12 @@ def main():
     ap.add_argument("--daemon", action="store_true", help="يشتغل في الخلفية")
     ap.add_argument("--idle-timeout", type=float, default=1800.0)
     args = ap.parse_args()
+    s = Server(args.idle_timeout)
+    if not s.claim():
+        sys.exit(0)          # فيه خادم شغال بالفعل
     # تحميل الموديل قبل فتح السوكت عشان أول طلب ميتأخرش
     eng.Sessions.tts()
     eng.Sessions.rawi()
-    s = Server(args.idle_timeout)
     if args.daemon:
         if os.fork():
             sys.exit(0)
